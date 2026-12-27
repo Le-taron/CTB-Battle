@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>세미 턴제 전략 RPG</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #060913; color: #f8fafc; overflow: hidden;
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    #viewport-wrap {
+      width: 100vw; height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+    }
+
+    #game-stage {
+      position: relative;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      aspect-ratio: 16 / 9;
+      background:
+        radial-gradient(ellipse at 50% 62%, rgba(56, 189, 248, 0.10) 0%, transparent 58%),
+        linear-gradient(180deg, #0b1224 0%, #111c36 52%, #0c1428 100%);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75);
+      overflow: hidden;
+    }
+
+    .arena-floor {
+      position: absolute; inset: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 72% 28% at 50% 78%, rgba(30, 64, 175, 0.22), transparent 72%),
+        repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.03) 0 1px, transparent 1px 64px);
+    }
+
+    /* 상단 HUD */
+    #top-hud {
+      position: absolute; top: 0; left: 0; right: 0; height: 48px;
+      padding: 0 18px; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between;
+      background: linear-gradient(180deg, rgba(2, 6, 23, 0.85), rgba(2, 6, 23, 0));
+    }
+
+    .hud-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 12px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      font-size: 12px; font-weight: 600; color: #e2e8f0;
+      backdrop-filter: blur(6px);
+    }
+
+    .hud-btn {
+      cursor: pointer; transition: all 0.15s ease;
+    }
+    .hud-btn:hover {
+      background: rgba(30, 41, 59, 0.95);
+      border-color: rgba(125, 211, 252, 0.65);
+      color: #ffffff;
+    }
+
+    /* 전장 레이어 */
+    #battlefield {
+      position: absolute; inset: 0; z-index: 10;
+    }
+    #players-layer, #enemies-layer {
+      position: absolute; inset: 0; pointer-events: none;
+    }
+    #action-overlay-layer {
+      position: absolute; inset: 0; z-index: 35; pointer-events: none;
+    }
+    #vfx-layer {
+      position: absolute; inset: 0; z-index: 45; pointer-events: none; overflow: hidden;
+    }
+
+    /* 유닛 카드 */
+    .unit-node {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 94px;
+      display: flex; flex-direction: column; align-items: center;
+      pointer-events: auto;
+      transition: filter 0.18s ease, opacity 0.25s ease;
+      z-index: 12;
+    }
+    .unit-node.is-dead {
+      opacity: 0.22; filter: grayscale(1); pointer-events: none;
+    }
+    .unit-node.is-active {
+      z-index: 24;
+    }
+    .unit-node.is-targeting-valid {
+      cursor: pointer; z-index: 26;
+    }
+    .unit-node.is-target-selected {
+      z-index: 30;
+    }
+
+    .unit-avatar-wrap {
+      position: relative;
+      width: 66px; height: 66px;
+      border-radius: 18px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 34px;
+      background: linear-gradient(145deg, rgba(30, 41, 59, 0.94), rgba(15, 23, 42, 0.96));
+      border: 2px solid rgba(148, 163, 184, 0.42);
+      box-shadow: 0 10px 22px rgba(0, 0, 0, 0.48);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .unit-node.faction-player .unit-avatar-wrap {
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+    .unit-node.faction-enemy .unit-avatar-wrap {
+      border-color: rgba(248, 113, 113, 0.55);
+    }
+    .unit-node.is-active .unit-avatar-wrap {
+      border-color: #fde047;
+      box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.35), 0 0 24px rgba(250, 204, 21, 0.55);
+      transform: scale(1.06);
+    }
+    .unit-node.is-stunned .unit-avatar-wrap {
+      filter: saturate(0.65) brightness(0.88);
+    }
+
+    /* 대상 지정 후광 강조 */
+    .unit-node.is-targeting-valid .unit-avatar-wrap {
+      border-color: #fbbf24;
+      animation: targetHaloPulse 1.15s ease-in-out infinite;
+    }
+    .unit-node.is-targeting-valid.is-heal-target .unit-avatar-wrap {
+      border-color: #4ade80;
+      animation: healHaloPulse 1.15s ease-in-out infinite;
+    }
+    .unit-node.is-target-selected .unit-avatar-wrap {
+      transform: scale(1.09);
+      border-color: #fef08a;
+      box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.45), 0 0 30px rgba(250, 204, 21, 0.85);
+    }
+    .unit-node.is-target-selected.is-heal-target .unit-avatar-wrap {
+      border-color: #bbf7d0;
+      box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.45), 0 0 30px rgba(74, 222, 128, 0.85);
+    }
+
+    @keyframes targetHaloPulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35), 0 0 18px rgba(245, 158, 11, 0.55); }
+      50% { box-shadow: 0 0 0 6px rgba(251, 191, 36, 0.55), 0 0 32px rgba(251, 191, 36, 0.9); }
+    }
+    @keyframes healHaloPulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.35), 0 0 18px rgba(34, 197, 94, 0.55); }
+      50% { box-shadow: 0 0 0 6px rgba(74, 222, 128, 0.55), 0 0 32px rgba(74, 222, 128, 0.9); }
+    }
+
+    .unit-shadow {
+      width: 54px; height: 10px; margin-top: 4px;
+      border-radius: 50%;
+      background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.62) 0%, transparent 72%);
+    }
+
+    .stun-badge {
+      position: absolute; top: -8px; right: -8px;
+      font-size: 13px; background: #1e293b; border: 1px solid #facc15;
+      border-radius: 999px; width: 22px; height: 22px;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    }
+    .pending-badge {
+      position: absolute; bottom: -6px; right: -8px;
+      font-size: 11px; background: #4c1d95; border: 1px solid #c084fc;
+      color: #f3e8ff; border-radius: 999px; padding: 1px 5px; font-weight: 700;
+    }
+
+    /* 체력바 (트레일 & 흰색 회복 게이지) */
+    .hp-bar-shell {
+      position: relative;
+      width: 82px; height: 9px; margin-bottom: 5px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 999px; overflow: hidden;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    }
+    .hp-bar-trail {
+      position: absolute; top: 0; left: 0; bottom: 0;
+      background: #991b1b;
+      z-index: 1;
+    }
+    .hp-bar-heal {
+      position: absolute; top: 0; left: 0; bottom: 0;
+      background: #ffffff;
+      z-index: 2;
+    }
+    .hp-bar-fill {
+      position: absolute; top: 0; left: 0; bottom: 0;
+      z-index: 3;
+    }
+    .hp-bar-fill.player-hp { background: linear-gradient(90deg, #10b981, #34d399); }
+    .hp-bar-fill.enemy-hp { background: linear-gradient(90deg, #ef4444, #f87171); }
+
+    /* 다음 행동 화살표 */
+    .turn-arrow-wrap {
+      position: absolute; bottom: calc(100% + 4px); left: 50%;
+      transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center;
+      pointer-events: none; z-index: 28;
+      animation: arrowBob 0.9s ease-in-out infinite;
+    }
+    .turn-next-label {
+      font-size: 10px; font-weight: 800; letter-spacing: 0.04em;
+      padding: 1px 5px; border-radius: 4px; margin-bottom: 1px;
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      white-space: nowrap;
+    }
+    .turn-arrow-icon {
+      font-size: 15px; line-height: 1; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.8));
+    }
+    .turn-arrow-ally { color: #facc15; }
+    .turn-arrow-enemy { color: #c084fc; }
+
+    /* 대상 선택 확정용 아래방향 화살표 */
+    .target-select-arrow {
+      position: absolute; bottom: calc(100% + 18px); left: 50%;
+      transform: translateX(-50%);
+      font-size: 20px; font-weight: 900; color: #fde047;
+      text-shadow: 0 0 12px rgba(250, 204, 21, 0.9), 0 2px 6px rgba(0, 0, 0, 0.9);
+      pointer-events: none; z-index: 34;
+      animation: selectArrowBounce 0.65s ease-in-out infinite;
+    }
+    .unit-node.is-heal-target .target-select-arrow {
+      color: #4ade80;
+      text-shadow: 0 0 12px rgba(74, 222, 128, 0.9), 0 2px 6px rgba(0, 0, 0, 0.9);
+    }
+
+    @keyframes arrowBob {
+      0%, 100% { transform: translate(-50%, 0); }
+      50% { transform: translate(-50%, -4px); }
+    }
+    @keyframes selectArrowBounce {
+      0%, 100% { transform: translate(-50%, 0); }
+      50% { transform: translate(-50%, 5px); }
+    }
+
+    /* 액션 애니메이션 */
+    .anim-lunge-right { animation: lungeRight 0.36s ease; }
+    .anim-lunge-left { animation: lungeLeft 0.36s ease; }
+    .anim-hit { animation: hitShake 0.34s ease; }
+    .anim-enemy-rush { animation: enemyRushIn 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
+
+    @keyframes lungeRight {
+      0%, 100% { transform: translate(-50%, -50%); }
+      40% { transform: translate(calc(-50% + 26px), -50%) scale(1.06); }
+    }
+    @keyframes lungeLeft {
+      0%, 100% { transform: translate(-50%, -50%); }
+      40% { transform: translate(calc(-50% - 26px), -50%) scale(1.06); }
+    }
+    @keyframes hitShake {
+      0%, 100% { transform: translate(-50%, -50%); filter: brightness(1); }
+      20% { transform: translate(calc(-50% - 8px), -50%); filter: brightness(1.65) saturate(1.4); }
+      45% { transform: translate(calc(-50% + 8px), -50%); }
+      70% { transform: translate(calc(-50% - 5px), -50%); }
+    }
+    @keyframes enemyRushIn {
+      0% { transform: translate(calc(-50% + 170px), -50%) scale(0.88); opacity: 0; }
+      100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    }
+
+    /* 좌측 75도 기술 목록 */
+    .skill-menu-anchor {
+      position: absolute;
+      pointer-events: none;
+      z-index: 36;
+    }
+    .skill-name-btn {
+      position: absolute;
+      width: 148px; height: 34px;
+      padding: 0 12px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.9));
+      border: 1px solid rgba(148, 163, 184, 0.42);
+      color: #f1f5f9;
+      font-size: 12.5px; font-weight: 700;
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; pointer-events: auto;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+      transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+      white-space: nowrap;
+    }
+    .skill-name-btn:hover {
+      border-color: #7dd3fc;
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.98), rgba(51, 65, 85, 0.95));
+      transform: translate(-5px, -50%);
+    }
+    .skill-name-btn.is-focused {
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35), 0 0 18px rgba(56, 189, 248, 0.45);
+      transform: translate(-5px, -50%);
+    }
+    .skill-name-btn.is-selected {
+      border-color: #facc15;
+      background: linear-gradient(135deg, rgba(66, 32, 6, 0.95), rgba(113, 63, 18, 0.9));
+      color: #fef08a;
+      box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.38), 0 0 20px rgba(250, 204, 21, 0.48);
+      transform: translate(-8px, -50%);
+    }
+
+    /* 우측 기술 설명 창 */
+    .skill-desc-panel {
+      position: absolute;
+      width: 244px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(9, 15, 31, 0.95);
+      border: 1px solid rgba(250, 204, 21, 0.55);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+      pointer-events: auto;
+      backdrop-filter: blur(8px);
+      z-index: 38;
+    }
+
+    /* 하단 중앙 도크 (상태 / 로그) */
+    #bottom-dock {
+      position: absolute; bottom: 14px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; align-items: center; gap: 10px;
+      z-index: 42;
+    }
+    .dock-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 8px 16px; border-radius: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.38);
+      color: #f1f5f9; font-size: 13px; font-weight: 700;
+      cursor: pointer; backdrop-filter: blur(8px);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      transition: all 0.15s ease;
+    }
+    .dock-btn:hover {
+      border-color: #7dd3fc;
+      background: rgba(30, 41, 59, 0.96);
+      transform: translateY(-1px);
+    }
+
+    /* 플로팅 대미지 / 회복 텍스트 */
+    .floating-num {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      font-weight: 900;
+      pointer-events: none;
+      white-space: nowrap;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 2px #000;
+    }
+    .floating-num.dmg-normal {
+      font-size: 22px; color: #f8fafc;
+      animation: floatNumNormal 1.5s cubic-bezier(0.18, 0.89, 0.32, 1.1) forwards;
+    }
+    .floating-num.dmg-crit {
+      font-size: 34px; color: #fde047;
+      -webkit-text-stroke: 1.4px #78350f;
+      text-shadow: 0 0 18px rgba(250, 204, 21, 0.95), 0 0 34px rgba(245, 158, 11, 0.75), 0 4px 10px rgba(0, 0, 0, 0.95);
+      animation: floatNumCrit 1.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .floating-num.dmg-dot {
+      font-size: 18px; color: #fca5a5;
+      animation: floatNumNormal 1.48s ease-out forwards;
+    }
+    .floating-num.heal-num {
+      font-size: 22px; color: #4ade80;
+      text-shadow: 0 0 12px rgba(34, 197, 94, 0.75), 0 2px 6px rgba(0, 0, 0, 0.9);
+      animation: floatNumNormal 1.52s ease-out forwards;
+    }
+    .floating-num.info-num {
+      font-size: 15px; color: #e2e8f0;
+      animation: floatNumNormal 1.48s ease-out forwards;
+    }
+
+    @keyframes floatNumNormal {
+      0% { opacity: 0; transform: translate(-50%, -20%) scale(0.75); }
+      14% { opacity: 1; transform: translate(-50%, -58%) scale(1.08); }
+      32% { opacity: 1; transform: translate(-50%, -72%) scale(1); }
+      78% { opacity: 1; transform: translate(-50%, -88%) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -115%) scale(0.95); }
+    }
+    @keyframes floatNumCrit {
+      0% { opacity: 0; transform: translate(-50%, -15%) scale(0.55); }
+      12% { opacity: 1; transform: translate(-50%, -62%) scale(1.28); }
+      26% { opacity: 1; transform: translate(-50%, -74%) scale(1.08); }
+      80% { opacity: 1; transform: translate(-50%, -92%) scale(1.06); }
+      100% { opacity: 0; transform: translate(-50%, -122%) scale(0.96); }
+    }
+
+    /* 파티클 */
+    .vfx-particle {
+      position: absolute; border-radius: 999px; pointer-events: none;
+    }
+
+    /* 포켓몬식 스탯 랭크 변화 이펙트 */
+    .stat-vfx-aura {
+      position: absolute; width: 88px; height: 96px;
+      transform: translate(-50%, -50%);
+      pointer-events: none; overflow: hidden; border-radius: 16px;
+    }
+    .stat-vfx-aura.is-buff {
+      background: radial-gradient(circle at 50% 65%, rgba(251, 146, 60, 0.36), transparent 72%);
+      animation: auraFade 0.85s ease-out forwards;
+    }
+    .stat-vfx-aura.is-debuff {
+      background: radial-gradient(circle at 50% 35%, rgba(56, 189, 248, 0.36), transparent 72%);
+      animation: auraFade 0.85s ease-out forwards;
+    }
+    .stat-vfx-streak {
+      position: absolute; width: 3px; height: 26px; border-radius: 999px;
+      opacity: 0;
+    }
+    .stat-vfx-streak.is-buff {
+      background: linear-gradient(180deg, #fed7aa, #f97316, transparent);
+      box-shadow: 0 0 8px #fb923c;
+      animation: rankRise 0.72s ease-out forwards;
+    }
+    .stat-vfx-streak.is-debuff {
+      background: linear-gradient(0deg, #bae6fd, #0284c7, transparent);
+      box-shadow: 0 0 8px #38bdf8;
+      animation: rankFall 0.72s ease-out forwards;
+    }
+    .stat-vfx-chevron {
+      position: absolute; left: 50%; transform: translateX(-50%);
+      font-size: 16px; font-weight: 900; opacity: 0;
+    }
+    .stat-vfx-chevron.is-buff {
+      color: #fb923c; text-shadow: 0 0 10px rgba(249, 115, 22, 0.9);
+      animation: chevronRise 0.78s ease-out forwards;
+    }
+    .stat-vfx-chevron.is-debuff {
+      color: #38bdf8; text-shadow: 0 0 10px rgba(14, 165, 233, 0.9);
+      animation: chevronFall 0.78s ease-out forwards;
+    }
+
+    @keyframes auraFade {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(0.88); }
+      25% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(1.12); }
+    }
+    @keyframes rankRise {
+      0% { opacity: 0; transform: translateY(42px); }
+      25% { opacity: 1; }
+      100% { opacity: 0; transform: translateY(-34px); }
+    }
+    @keyframes rankFall {
+      0% { opacity: 0; transform: translateY(-34px); }
+      25% { opacity: 1; }
+      100% { opacity: 0; transform: translateY(42px); }
+    }
+    @keyframes chevronRise {
+      0% { opacity: 0; top: 72%; }
+      30% { opacity: 1; }
+      100% { opacity: 0; top: 6%; }
+    }
+    @keyframes chevronFall {
+      0% { opacity: 0; top: 8%; }
+      30% { opacity: 1; }
+      100% { opacity: 0; top: 74%; }
+    }
+
+    /* 모달 공통 */
+    .modal-backdrop {
+      position: absolute; inset: 0; z-index: 60;
+      background: rgba(2, 6, 23, 0.74);
+      backdrop-filter: blur(5px);
+      display: none; align-items: center; justify-content: center;
+      padding: 24px;
+    }
+    .modal-backdrop.is-open { display: flex; }
+
+    .modal-box {
+      width: min(860px, 92%); max-height: 84%;
+      background: #0b1224;
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      border-radius: 16px;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+    }
+
+    .stat-chip {
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .stat-chip:hover { filter: brightness(1.15); }
+  </style>
+</head>
+<body>
+  <div id="viewport-wrap">
+    <div id="game-stage">
+      <div class="arena-floor"></div>
+
+      <!-- 상단 HUD -->
+      <header id="top-hud">
+        <div class="flex items-center gap-2">
+          <div id="wave-badge" class="hud-pill">WAVE 1</div>
+          <div id="turn-banner" class="hud-pill text-sky-200">전투 준비 중...</div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-speed" class="hud-pill hud-btn" type="button">⚡ 1x</button>
+          <button id="btn-mute" class="hud-pill hud-btn" type="button">🔊 효과음</button>
+          <button id="btn-restart" class="hud-pill hud-btn" type="button">↻ 재시작</button>
+        </div>
+      </header>
+
+      <!-- 전장 -->
+      <main id="battlefield">
+        <div id="players-layer"></div>
+        <div id="enemies-layer"></div>
+        <div id="action-overlay-layer"></div>
+        <div id="vfx-layer"></div>
+      </main>
+
+      <!-- 하단 중앙 도크 -->
+      <div id="bottom-dock">
+        <button id="btn-status" class="dock-btn" type="button">📊 상태 <span class="text-xs text-slate-400">(Q)</span></button>
+        <button id="btn-log" class="dock-btn" type="button">📜 로그 <span class="text-xs text-slate-400">(R)</span><span id="log-unread-dot" class="hidden w-2 h-2 rounded-full bg-amber-400"></span></button>
+      </div>
+
+      <!-- 상태 모달 -->
+      <div id="status-modal" class="modal-backdrop">
+        <div class="modal-box">
+          <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-700/70">
+            <div class="font-bold text-base text-slate-100">📊 전투 상태창 <span class="text-xs font-normal text-slate-400 ml-2">스탯을 클릭해 개별 효과를 펼칠 수 있습니다</span></div>
+            <button id="btn-close-status" class="hud-pill hud-btn" type="button">✕ 닫기 (Q / Shift)</button>
+          </div>
+          <div id="status-modal-body" class="p-4 overflow-y-auto grid grid-cols-2 gap-4"></div>
+        </div>
+      </div>
+
+      <!-- 로그 모달 -->
+      <div id="log-modal" class="modal-backdrop">
+        <div class="modal-box" style="width: min(680px, 88%);">
+          <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-700/70">
+            <div class="font-bold text-base text-slate-100">📜 전투 로그</div>
+            <button id="btn-close-log" class="hud-pill hud-btn" type="button">✕ 닫기 (R / Shift)</button>
+          </div>
+          <div id="log-modal-body" class="p-4 overflow-y-auto space-y-2 text-sm"></div>
+        </div>
+      </div>
+
+      <!-- 전멸 오버레이 -->
+      <div id="defeat-overlay" class="modal-backdrop">
+        <div class="bg-slate-900/95 border border-rose-500/60 rounded-2xl px-8 py-6 text-center shadow-2xl">
+          <div class="text-2xl font-extrabold text-rose-400 mb-2">아군 전멸</div>
+          <div class="text-sm text-slate-300 mb-4"><span id="defeat-countdown">5</span>초 후 자동으로 처음부터 재시작됩니다.</div>
+          <button id="btn-defeat-restart" class="px-5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm cursor-pointer" type="button">지금 바로 재시작</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 주요 로직 JS -->
+  <script src="soundManager.js"></script>
+  <script src="buffSystem.js"></script>
+  <script src="damageCalculator.js"></script>
+
+  <!-- 기술 매커니즘 JS (resources/functions) -->
+  <script src="resources/functions/singleAttack.js"></script>
+  <script src="resources/functions/singlePlusRandom.js"></script>
+  <script src="resources/functions/aoeAttack.js"></script>
+  <script src="resources/functions/multiHit.js"></script>
+  <script src="resources/functions/delayedAttack.js"></script>
+  <script src="resources/functions/healSkill.js"></script>
+  <script src="resources/functions/skillRegistry.js"></script>
+
+  <!-- UI 및 전투 엔진 -->
+  <script src="uiRenderer.js"></script>
+  <script src="battleEngine.js"></script>
+</body>
+</html>
